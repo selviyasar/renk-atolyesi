@@ -43,7 +43,8 @@ button { cursor: pointer; }
 .bot { font: 18px/1.6 var(--serif); margin-bottom: 18px; }
 .bot h1 { font: 500 38px/1.15 var(--serif); letter-spacing: -.015em; margin-bottom: 14px; text-wrap: balance; }
 .bot h2 { font: 500 28px/1.2 var(--serif); letter-spacing: -.01em; margin-bottom: 8px; }
-.bot p + ul { margin-top: 10px; }
+.bot p + ul, .bot p + p { margin-top: 10px; }
+.ask { display: none; font: 17px/1.45 var(--serif); }
 .bot ul, .bot ol { padding-left: 1.3em; display: grid; gap: 6px; }
 .me { display: flex; justify-content: flex-end; margin-bottom: 24px; }
 .me span { background: var(--bubble); border-radius: 14px; padding: 9px 15px; max-width: 85%; overflow-wrap: anywhere; }
@@ -84,6 +85,12 @@ button { cursor: pointer; }
 .shot canvas, .ab canvas { display: block; width: 100%; height: auto; border-radius: 10px; }
 .ab { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .ab.two { width: min(100cqw, 148cqh); }
+.ab.one { grid-template-columns: 1fr; gap: 12px; width: min(100cqw, 100cqh - 84px); }
+.chips { align-items: start; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.ab .chips button { font-size: 14px; line-height: 1.25; }
+.chips i { display: block; height: 42px; border-radius: 9px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.18); }
+.chips span { padding-top: 5px; }
+.chips button[aria-pressed="true"] i { outline: 3px solid var(--ink); outline-offset: 2px; }
 .ab.four { width: min(100cqw, 100cqh - 60px); }
 .ab button { border: 0; background: none; padding: 0; border-radius: 10px; font-weight: 600; }
 .ab button:hover canvas { box-shadow: 0 0 0 3px var(--ink); }
@@ -122,8 +129,9 @@ button { cursor: pointer; }
   .pane { order: 1; margin: 0; border-radius: 0; border-width: 0 0 1px; }
   .talk { order: 2; }
   .bar { min-height: 0; padding: 7px 14px; font-size: 15px; }
-  .app.wide { grid-template-rows: auto minmax(0, 56dvh) minmax(0, 1fr); }
-  .ab { gap: 8px; } .ab.four { width: min(100cqw, 100cqh - 48px); } .ab span { font-size: 13px; padding-top: 3px; line-height: 1.3; }
+  .app.wide #log { display: none; } .app.wide #dock { padding: 8px 10px 10px; } .app.wide .composer { padding: 10px 12px; } .app.wide .btn { padding: 7px 11px; font-size: 15px; } .app.wide .ask { font-size: 16px; } .ask { display: block; }
+  .app.wide { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .ab { gap: 8px; } .ab.one { gap: 9px; width: min(100cqw, 100cqh - 66px); } .chips i { height: 32px; } .ab.four { width: min(100cqw, 100cqh - 48px); } .ab span { font-size: 13px; padding-top: 3px; line-height: 1.3; }
   .fit { padding: 12px; } .pages { padding: 12px; }
   .chart { padding: 14px 16px; gap: 14px; } .tri { gap: 12px; } .tri b { font-size: 12px; } .tri i { border-radius: 3px; }
   #log { padding: 18px 16px 10px; } #dock { padding: 6px 16px 14px; }
@@ -246,7 +254,7 @@ const wardrobe = () => FAMILIES.map(f => f.items.map(i => ({ c: i.c, v: fit(f, i
 
 /* ================= Durum ================= */
 const S = {
-  name: '', step: 0, reached: 0, hasPhoto: false, hair: true, light: 0, auto: false,
+  name: '', step: 0, reached: 0, hasPhoto: false, hair: true, light: 0, auto: false, boost: true,
   measured: null, notes: [], answers: [], season: null, pick: null,
   // Ölçüm ile kişinin seçimleri birleşir. Işığın rengi tam bilinemediği için alt ton ölçümünün ağırlığı düşüktür.
   scores() {
@@ -265,8 +273,8 @@ const S = {
 const canvas = $('view'), ctx = canvas.getContext('2d'), video = $('cam');
 const W = canvas.width, H = canvas.height;
 const layer = () => el('canvas', { width: W, height: H });
-const photo = layer(), fixed = layer(), person = layer(), cape = layer(), folds = layer(), temp = layer();
-let source = null, face = null, masks = null;
+const photo = layer(), before = layer(), fixed = layer(), person = layer(), cape = layer(), folds = layer(), pleats = layer(), lit = layer(), temp = layer();
+let source = null, face = null, masks = null, glow = null, skinData = null;
 const pctx = photo.getContext('2d', { willReadFrequently: true });
 let mode = 'guide', stream = null, request = 0, count = 0, timer = 0;
 
@@ -304,21 +312,60 @@ function lesson() {
   label('Pencere', 480, 115); label('Kamera', 590, 453, 'left'); label('Siz', 480, 885);
   label('Yüzünüz pencereye dönük olsun', 480, 1090);
 }
-// Kişi beyaz fona alınır, çenesinin altına kumaş giydirilir. Birden çok renk yelpaze gibi açılır.
-function dress(c, w, h, colors, view = [0, 0, W, H]) {
-  const t = temp.getContext('2d'), n = colors.length, cx = face.cx, oy = face.chin - face.h * .5;
-  t.globalCompositeOperation = 'source-over'; t.clearRect(0, 0, W, H);
-  colors.forEach((color, i) => {
-    t.fillStyle = color;
-    if (n === 1) return t.fillRect(0, 0, W, H);
-    const a = Math.PI * (.97 - .94 * i / n), b = Math.PI * (.97 - .94 * (i + 1) / n);
-    t.beginPath(); t.moveTo(cx, oy); t.lineTo(cx + 3000 * Math.cos(a), oy + 3000 * Math.sin(a)); t.lineTo(cx + 3000 * Math.cos(b), oy + 3000 * Math.sin(b)); t.fill();
-    t.strokeStyle = 'rgba(0,0,0,.2)'; t.lineWidth = 2; t.stroke();
+// Kumaşın yüze yansıttığı ışık. Her renge aynı kural uygulanır: kumaşın rengi cilde karışır,
+// açık kumaş yüzü aydınlatır, koyu kumaş gölgeyi artırır. Etki çenede en güçlüdür, alına doğru azalır.
+function lightFace(colors) {
+  const g = lit.getContext('2d');
+  g.globalCompositeOperation = 'copy'; g.drawImage(person, 0, 0); g.globalCompositeOperation = 'source-over';
+  if (!colors.length) return;
+  const mean = [0, 1, 2].map(c => colors.reduce((n, h) => n + hexLinear(h)[c], 0) / colors.length), l = luminance(mean), k = S.boost ? 1 : .4;
+  const lut = mean.map(v => {
+    const gain = Math.max(.3, 1 + k * (.95 * (v - l) + .5 * (l - .3)));
+    return Float32Array.from({ length: 256 }, (_, i) => { const x = toLinear(i); return toSrgb(x * gain / (1 + x * (gain - 1))); });
   });
-  t.drawImage(folds, 0, 0);
-  t.globalCompositeOperation = 'destination-in'; t.drawImage(cape, 0, 0);
-  c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); c.imageSmoothingQuality = 'high';
-  c.drawImage(person, ...view, 0, 0, w, h); c.drawImage(temp, ...view, 0, 0, w, h);
+  const { x, y, w, h } = glow, src = skinData.data, out = new ImageData(w, h), d = out.data;
+  for (let i = 0, o = 0; i < glow.a.length; i++, o += 4) {
+    const a = glow.a[i];
+    for (let c = 0; c < 3; c++) { const v = src[o + c]; d[o + c] = a ? v + (lut[c][v] - v) * a : v; }
+    d[o + 3] = src[o + 3];
+  }
+  g.putImageData(out, x, y);
+}
+// Omuzlara serilen kumaşın kenar çizgisi. Vücut maskesini izlemez, üstte duran ayrı bir parçadır.
+function clothPath(c) {
+  const { L, R } = face.cloth, F = face.h, cx = face.cx, dip = face.chin + F * .16;
+  c.beginPath(); c.moveTo(...L);
+  c.bezierCurveTo(L[0] + (cx - L[0]) * .42, Math.min(L[1], dip) - F * .07, cx - F * .34, dip, cx, dip);
+  c.bezierCurveTo(cx + F * .34, dip, R[0] - (R[0] - cx) * .42, Math.min(R[1], dip) - F * .07, ...R);
+  c.lineTo(R[0] + F * .03, R[1] + F * .42);
+  c.quadraticCurveTo(R[0] - F * .3, R[1] + F * .58, cx + F * .3, face.chin + F * 1.5);
+  c.lineTo(cx - F * .3, face.chin + F * 1.5);
+  c.quadraticCurveTo(L[0] + F * .3, L[1] + F * .58, L[0] - F * .03, L[1] + F * .42);
+  c.closePath();
+}
+function cloth(c, color, dy, turn) {
+  const u = face.h / 480, [px, py] = face.cloth.L;
+  c.save();
+  c.translate(px, py + dy); c.rotate(turn); c.translate(-px, -py);
+  clothPath(c);
+  c.save(); c.shadowColor = 'rgba(0,0,0,.38)'; c.shadowBlur = 20 * u; c.shadowOffsetY = 4 * u; c.fillStyle = color; c.fill(); c.restore();
+  c.clip();
+  c.drawImage(pleats, 0, 0);
+  // Dikişli kenar
+  clothPath(c); c.lineJoin = 'round';
+  c.strokeStyle = 'rgba(255,255,255,.2)'; c.lineWidth = 9 * u; c.stroke();
+  c.strokeStyle = 'rgba(0,0,0,.3)'; c.lineWidth = 2.5 * u; c.stroke();
+  c.restore();
+}
+// Kişi beyaz fonda, beyaz örtüyle; üzerinde tek kumaş ya da üst üste açılmış kartela.
+function dress(c, w, h, colors, view = [0, 0, W, H]) {
+  const t = temp.getContext('2d'), n = colors.length, F = face.h;
+  lightFace(colors);
+  t.fillStyle = '#fff'; t.fillRect(0, 0, W, H);
+  t.drawImage(lit, 0, 0); t.drawImage(cape, 0, 0); t.drawImage(folds, 0, 0);
+  if (n === 1) { cloth(t, colors[0], -F * .04, .012); cloth(t, colors[0], 0, 0); }
+  else colors.forEach((color, i) => cloth(t, color, F * (.075 * i - .05), .03 * i));
+  c.imageSmoothingQuality = 'high'; c.drawImage(temp, ...view, 0, 0, w, h);
 }
 // Karşılaştırma için kare kadraj: yüzün tamamı ve altında olabildiğince çok kumaş
 function closeUp() {
@@ -412,14 +459,19 @@ async function prepare() {
   if (!f) return 'Yüzünüzü bulamadım. Yüzünüz önden, aydınlık ve tek başına görünsün.';
   const fh = (f.y1 - f.y0 + 1) / gh * sh, cx = (f.x0 + f.x1 + 1) / 2 / gw * sw, top = f.y0 / gh * sh;
   if (fh < 90) return 'Yüzünüz fotoğrafta çok küçük. Biraz yaklaşın.';
-  const ch = Math.min(sh, sw * 1.25, fh * 2.5), cw = ch * .8;
+  const own = Math.min(sh, sw * 1.25, fh * 2.7), ch = Math.max(own, fh * 2.2), cw = ch * .8; // yakın çekimde kumaşa yer açılır
   pctx.setTransform(1, 0, 0, 1, 0, 0); pctx.imageSmoothingQuality = 'high';
-  pctx.drawImage(source, clamp(cx - cw / 2, 0, sw - cw), clamp(top - fh * .55, 0, sh - ch), cw, ch, 0, 0, W, H);
+  const fitIn = (v, size, max) => size > max ? v : clamp(v, 0, max - size);
+  pctx.fillStyle = '#fff'; pctx.fillRect(0, 0, W, H);
+  const ox = fitIn(cx - cw / 2, cw, sw), oy = Math.min(fitIn(top - fh * .55, ch, sh), Math.max(0, top - fh * .3)), z = W / cw;
+  pctx.drawImage(source, -ox * z, -oy * z, sw * z, sh * z);
+  before.getContext('2d').drawImage(source, clamp(cx - own * .4, 0, sw - own * .8), clamp(top - fh * .55, 0, sh - own), own * .8, own, 0, 0, W, H);
   const list = (await segment(photo)).map(m => resize(m, MW, MH)), b = findFace(list[3], MW, MH);
   if (!b) return 'Yüzünüzü net göremedim. Işığa dönüp yeniden deneyin.';
   const k = W / MW;
-  let chin = b.y0, mid = (b.x0 + b.x1) / 2, half = (b.x1 - b.x0) * .1;
+  let chin = b.y0; const mid = (b.x0 + b.x1) / 2, half = (b.x1 - b.x0) * .1;
   for (let x = Math.round(mid - half); x <= mid + half; x++) for (let y = b.y1; y > chin; y--) if (list[3][y * MW + x] > .5) { chin = y; break; }
+  chin = clamp(b.y1, chin, chin + (chin - b.y0) * .12); // baş eğikse en alt nokta
   if (chin > MH * .9) return 'Omuzlarınız görünmüyor. Biraz uzaklaşıp yeniden deneyin.';
   masks = list;
   face = { cx: mid * k, w: (b.x1 - b.x0) * k, top: b.y0 * k, chin: chin * k, h: (chin - b.y0) * k };
@@ -428,14 +480,34 @@ async function prepare() {
   const F = chin - b.y0, FW = b.x1 - b.x0, collar = x => chin + F * (.2 - .24 * smooth(0, 1, Math.abs(x - mid) / (FW * .55)));
   const cut = i => { const y = i / MW | 0; return (1 - smooth(.25, .75, list[1][i])) * (1 - smooth(.3, .7, list[3][i])) * Math.max(smooth(-1.5, 1.5, y - collar(i % MW)), y > chin - F * .35 ? smooth(.15, .5, list[4][i] + (y > chin ? list[5][i] : 0)) : 0); };
   const body = Float32Array.from({ length: MW * MH }, (_, i) => smooth(.35, .8, 1 - list[0][i]) * cut(i)), soft = blur(blur(body, MW, MH, 9), MW, MH, 9);
-  alphaCanvas(cape, i => [0, body[i]]);
+  alphaCanvas(cape, i => [255, body[i]]);
   // Kıvrımlar rengi değiştirmeyecek kadar hafiftir; kenar gölgesi beyaz kumaşı beyaz fondan ayırır.
   alphaCanvas(folds, (i, x, y) => {
     const dx = x - mid, dy = y - chin + F * .5, a = Math.atan2(dx, dy), d = Math.hypot(dx, dy) / F;
     const fold = Math.sin(a * 17 + Math.sin(a * 5) * 1.6 + d * .8) * smooth(.75, 1.8, d);
     const shade = .06 * (1 - fold) * smooth(.7, 1.4, d) + .3 * (1 - soft[i]) ** 1.3;
-    return [0, clamp(shade, 0, .3)];
+    return [0, clamp(shade, 0, .3) * body[i]];
   });
+  // Kumaşın omuz ve boyun noktaları
+  const isBody = (x, y) => { const i = clamp(Math.round(y), 0, MH - 1) * MW + clamp(Math.round(x), 0, MW - 1); return list[2][i] + list[4][i] + list[5][i] > .5; };
+  const topAt = (x, lo, hi) => { for (let y = chin - F * .1; y < MH; y++) if (isBody(x, y)) return clamp(y, chin + F * lo, chin + F * hi); return chin + F * hi; };
+  const row = Math.min(MH - 2, chin + F * .75);
+  const side = dir => {
+    let far = 0; for (let d = 0; d < MW; d++) { const x = mid + dir * d; if (x < 0 || x >= MW) break; if (isBody(x, row)) far = d; }
+    const reach = clamp(far, FW * 1.05, FW * 1.75), x = mid + dir * reach;
+    return [x + dir * F * .06, topAt(x - dir * F * .16, .2, .33)].map(v => v * k);
+  };
+  face.cloth = { L: side(-1), R: side(1) };
+  // Boyundan aşağı açılan keskin kumaş kıvrımları: koyu dip, önünde ince ışık
+  const pc = el('canvas', { width: W, height: H }), pg = pc.getContext('2d'), pi = pg.createImageData(W, H), Fk = F * k;
+  for (let i = 0, y = 0; y < H; y++) for (let x = 0; x < W; x++, i += 4) {
+    const dx = x - mid * k, dy = y - chin * k + Fk * .35; if (dy < 0) continue;
+    const a = Math.atan2(dx, dy), d = Math.hypot(dx, dy) / Fk, q = a * 2.3 + .3 * Math.sin(a * 4 + 1) + .04 * Math.sin(d * 3) + 9.55, f = q - Math.floor(q), on = smooth(.55, 1.25, d);
+    const v = on * (.2 * (1 - f) ** 9 + .11 * (1 - f) ** 2 - .13 * f ** 5) + .035 * Math.sin(a * 23 + Math.sin(a * 7) * 2) * on;
+    pi.data[i] = pi.data[i + 1] = pi.data[i + 2] = v < 0 ? 255 : 0; pi.data[i + 3] = Math.abs(v) * 255;
+  }
+  pg.putImageData(pi, 0, 0);
+  const pt = pleats.getContext('2d'); pt.globalCompositeOperation = 'copy'; pt.drawImage(pc, 0, 0); pt.globalCompositeOperation = 'source-over';
   return '';
 }
 
@@ -468,6 +540,16 @@ function measure() {
   const q = person.getContext('2d');
   alphaCanvas(person, i => [0, smooth(.35, .85, 1 - masks[0][i])]);
   q.globalCompositeOperation = 'source-in'; q.drawImage(fixed, 0, 0); q.globalCompositeOperation = 'source-over';
+
+  // Kumaş ışığının cilde düşeceği yerler
+  const gx = Math.max(0, Math.round(face.cx - face.w * .9)), gy = Math.max(0, Math.round(face.top - face.h * .2)), gw = Math.min(W - gx, Math.round(face.w * 1.8)), gh = Math.min(H - gy, Math.round(face.h * 1.7));
+  glow = { x: gx, y: gy, w: gw, h: gh, a: new Float32Array(gw * gh) };
+  const skinMap = blur(masks[3].map((v, i) => Math.min(1, v + masks[2][i] + .25 * masks[1][i])), MW, MH, 2);
+  for (let i = 0, y = 0; y < gh; y++) {
+    const up = clamp((face.chin - gy - y) / face.h, 0, 1), power = 1 - .42 * up;
+    for (let x = 0; x < gw; x++, i++) glow.a[i] = skinMap[((y + gy) >> 1) * MW + ((x + gx) >> 1)] * power;
+  }
+  skinData = q.getImageData(gx, gy, gw, gh);
 
   const pick = (mask, min) => {
     const px = [];
@@ -569,9 +651,9 @@ function stepWhite() {
   const after = el('canvas', { width: 640, height: 800 });
   $('ab').className = 'ab two';
   $('ab').replaceChildren(
-    el('div', {}, frame(640, 800, g => g.drawImage(photo, 0, 0, 640, 800)), el('span', { textContent: 'Fotoğrafınız' })),
+    el('div', {}, frame(640, 800, g => g.drawImage(before, 0, 0, 640, 800)), el('span', { textContent: 'Fotoğrafınız' })),
     el('div', {}, after, el('span', { textContent: 'Beyaz örtüyle' })));
-  const update = () => { measure(); dress(after.getContext('2d'), 640, 800, ['#ffffff']); };
+  const update = () => { measure(); dress(after.getContext('2d'), 640, 800, []); };
   const range = el('input', { type: 'range', min: -100, max: 100, step: 5, value: S.light });
   range.setAttribute('aria-label', 'Işık ayarı: soldan soğuk, sağdan sıcak');
   range.oninput = () => { S.light = +range.value; update(); };
@@ -587,15 +669,35 @@ function stepCompare(i) {
   const f = FAMILIES[i];
   show('vAB', `${f.name} · ${i + 1} / ${FAMILIES.length}`);
   rewind('r' + i); S.answers.length = i;
-  if (i === 0) bot(p(`Şimdi dolabınızdaki günlük renkleri deneyelim. ${FAMILIES.length} renk ailesinden dörder ton giydireceğim. Sevdiğiniz rengi değil, yüzünüzü daha canlı göstereni seçin.`));
+  if (i === 0) bot(p(`Şimdi kartelayı açıyorum: ${FAMILIES.length} renk ailesi, her birinde dört kumaş. Kumaşların üstüne sırayla dokunun ve gözünüzü yüzünüzden ayırmayın.`),
+    p('Sevdiğiniz rengi değil, cildinizi en canlı göstereni seçin. Kumaşın yüze yansıttığı ışığı farkı görmeniz için belirginleştirdim; bütün renklerde aynı kural geçerli.'));
   bot(p(f.hint));
   const items = MIX[i % MIX.length].map(n => f.items[n]), view = closeUp();
+  let cur = 0, grid = false, cache = [];
   const answer = (item, text) => { me(text); S.answers[i] = item; i + 1 < FAMILIES.length ? stepCompare(i + 1) : go(5); };
-  $('ab').className = 'ab four';
-  $('ab').replaceChildren(...items.map(item => el('button', { type: 'button', onclick: () => answer(item, item.c[0]) },
-    frame(560, 560, g => dress(g, 560, 560, [item.c[1]], view)), el('span', { textContent: item.c[0] }))));
-  dock(row(...items.map(item => btn(item.c[0], () => answer(item, item.c[0]))), btn('Fark göremedim', () => answer(null, 'Fark göremedim')),
-    ...(i ? [btn('← Geri', () => stepCompare(i - 1))] : [])));
+  const look = n => cache[n] ??= frame(900, 900, g => dress(g, 900, 900, [items[n].c[1]], view));
+  const best = btn('', () => answer(items[cur], items[cur].c[0]), true);
+  const swap = btn('', () => { grid = !grid; render(); });
+  const render = () => {
+    best.textContent = 'En canlısı: ' + items[cur].c[0]; swap.textContent = grid ? 'Tek tek' : 'Yan yana';
+    $('ab').className = 'ab ' + (grid ? 'four' : 'one');
+    if (grid) return $('ab').replaceChildren(...items.map((item, n) => el('button', { type: 'button', onclick: () => { cur = n; grid = false; render(); } }, look(n), el('span', { textContent: item.c[0] }))));
+    const chips = items.map((item, n) => {
+      const b = el('button', { type: 'button', onclick: () => {
+        cur = n; big.replaceChildren(look(n)); best.textContent = 'En canlısı: ' + item.c[0];
+        chips.forEach((o, m) => o.setAttribute('aria-pressed', m === n));
+      } }, el('i', { style: 'background:' + item.c[1] }), el('span', { textContent: item.c[0] }));
+      b.setAttribute('aria-pressed', n === cur);
+      return b;
+    });
+    const big = el('div', {}, look(cur));
+    $('ab').replaceChildren(big, el('div', { className: 'chips' }, ...chips));
+  };
+  const box = el('input', { type: 'checkbox', checked: S.boost });
+  box.onchange = () => { S.boost = box.checked; cache = []; render(); };
+  render();
+  dock(el('div', { style: 'display:grid;gap:10px' }, el('p', { className: 'ask', textContent: (i ? '' : 'Kumaşlara sırayla dokunun, gözünüzü yüzünüzden ayırmayın. ') + f.hint }), row(best, swap, btn('Fark yok', () => answer(null, 'Fark göremedim')), ...(i ? [btn('← Geri', () => stepCompare(i - 1))] : [])),
+    el('label', { className: 'check' }, box, 'Yüzdeki etkiyi belirginleştir')));
 }
 function stepReport() {
   const order = rank(S.scores()), best = order[0], near = order[1];
@@ -754,8 +856,8 @@ function pageOne(s) {
   }
   wrap(g, `${tempWord()} ${s.text}`, M, 396, 1040, 38, `27px ${SERIF}`);
   const w = 510, h = 637, y = 470, x2 = PW - M - w;
-  picture(g, photo, M, y, w, h);
-  picture(g, fixed, x2, y, w, h, S.pick ? [S.pick[1]] : s.colors.slice(0, 7).map(k => k[1]));
+  picture(g, before, M, y, w, h);
+  picture(g, fixed, x2, y, w, h, S.pick ? [S.pick[1]] : s.colors.slice(0, 6).map(k => k[1]));
   write(g, 'Önce', M, y + h + 46, `600 28px ${SANS}`); write(g, 'Çektiğiniz fotoğraf', M, y + h + 80, `23px ${SANS}`, '#63615a');
   write(g, 'Sonra', x2, y + h + 46, `600 28px ${SANS}`);
   write(g, 'Beyaz fonda, ' + (S.pick ? `${S.pick[0].toLocaleLowerCase('tr')} ile` : 'paletinizin renkleriyle'), x2, y + h + 80, `23px ${SANS}`, '#63615a');
@@ -787,7 +889,7 @@ function pageTwo(s) {
   g.beginPath(); g.arc(cx, cy, R, 0, 7); g.clip();
   g.fillRect(cx - R, cy - R, 2 * R, 2 * R);
   const rad = face.h * .82, k = R / rad;
-  const white = layer(); dress(white.getContext('2d'), W, H, ['#ffffff']);
+  const white = layer(); dress(white.getContext('2d'), W, H, []);
   g.drawImage(white, cx - face.cx * k, cy - (face.top + face.h * .42) * k, W * k, H * k);
   g.restore();
   const grid = (colors, top, cols, sw, sh) => colors.forEach(([name, hex], i) => {
@@ -860,7 +962,7 @@ function pageGuide(s) {
   y += 4 * 128 + 44;
   write(g, 'Bu sonuç nasıl bulundu?', M, y, `500 38px ${SERIF}`);
   const voted = S.answers.filter(Boolean).length;
-  wrap(g, `Cilt${S.measured.at[2] == null ? '' : ' ve saç'} renginiz fotoğraftan ölçüldü, ${FAMILIES.length} renk ailesinin ${voted} tanesindeki seçiminizle birleştirildi. ${S.notes.map(n => n + ' ').join('')}Beyaz örtü renkleri karşılaştırmayı kolaylaştırır, ama fotoğraftaki ışığı tam düzeltmez. Işık, makyaj ve ekran ayarları sonucu değiştirebilir. Kesin sonuç için gerçek kumaşlarla çalışan bir uzmana danışabilirsiniz.`, M, y + 46, 1060, 36, `25px ${SERIF}`, '#4a4842');
+  wrap(g, `Cilt${S.measured.at[2] == null ? '' : ' ve saç'} renginiz fotoğraftan ölçüldü, ${FAMILIES.length} renk ailesinin ${voted} tanesindeki seçiminizle birleştirildi. ${S.notes.map(n => n + ' ').join('')}${S.boost ? 'Kumaşın yüze yansıttığı ışık, fark görülsün diye her renkte aynı kuralla güçlendirildi. ' : ''}Beyaz örtü fotoğraftaki ışığı tam düzeltmez. Işık, makyaj ve ekran ayarları sonucu değiştirebilir. Kesin sonuç için gerçek kumaşlarla çalışan bir uzmana danışabilirsiniz.`, M, y + 46, 1060, 36, `25px ${SERIF}`, '#4a4842');
   return c;
 }
 function renderReport() {
