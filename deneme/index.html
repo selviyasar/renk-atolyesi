@@ -91,6 +91,11 @@ button { cursor: pointer; }
 .chips i { display: block; height: 42px; border-radius: 9px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.18); }
 .chips span { padding-top: 5px; }
 .chips button[aria-pressed="true"] i { outline: 3px solid var(--ink); outline-offset: 2px; }
+.chips i { display: grid; place-items: center; font: 700 14px var(--sans); color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.modes { display: grid; grid-template-columns: repeat(3, auto); background: var(--side); border-radius: 10px; padding: 3px; }
+.modes button { border: 0; background: none; border-radius: 8px; padding: 6px 8px; font-size: 15px; }
+.modes button[aria-pressed="true"] { background: var(--card); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.power { display: flex; align-items: center; gap: 12px; font-size: 15px; } .power input { flex: 1; min-width: 0; accent-color: var(--clay); }
 .ab.four { width: min(100cqw, 100cqh - 60px); }
 .ab button { border: 0; background: none; padding: 0; border-radius: 10px; font-weight: 600; }
 .ab button:hover canvas { box-shadow: 0 0 0 3px var(--ink); }
@@ -186,6 +191,11 @@ function toLab([r, g, b]) {
   const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505), y = f(luminance([r, g, b])), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089);
   return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 }
+function fromLab([L, a, b]) {
+  const y = (L + 16) / 116, g = t => t > 6 / 29 ? t ** 3 : (116 * t - 16) * 27 / 24389;
+  const X = g(y + a / 500) * .9505, Y = g(y), Z = g(y - b / 200) * 1.089;
+  return [3.2406 * X - 1.5372 * Y - .4986 * Z, -.9689 * X + 1.8758 * Y + .0415 * Z, .0557 * X - .204 * Y + 1.057 * Z];
+}
 const degrees = r => r * 180 / Math.PI;
 const median = a => a.sort((x, y) => x - y)[a.length >> 1];
 
@@ -230,7 +240,7 @@ const rank = at => Object.keys(SEASONS).sort((a, b) => distance(SEASONS[a].at, a
 /* ================= Günlük renkler ================= */
 // Her ailede dört seçenek vardır: sıcak ve soğuğun, ikinci eksende (1: açık/koyu, 2: parlak/yumuşak) iki ucu.
 const FAMILIES = [
-  ['Beyaz ve krem', 2, 'Fildişi fdf3dc, Ekru e6d8bd, Kar beyazı fafcff, Sis beyazı dfe3e8', 'Göz altlarınıza bakın. Hangisinde gölgeler azalıyor?'],
+  ['Beyaz ve krem', 2, 'Fildişi fdf3dc, Ekru e6d8bd, Kar beyazı fafcff, Sis beyazı d2d9e3', 'Göz altlarınıza bakın. Hangisinde gölgeler azalıyor?'],
   ['Mavi', 1, 'Açık turkuaz 8fd8d2, Petrol 14535a, Bebek mavisi a9c6ea, Lacivert 1f2f5c', 'Önce yüzünüzü mü, yoksa kumaşı mı görüyorsunuz? Yüzünüzü öne çıkaranı seçin.'],
   ['Pembe', 2, 'Mercan ff6f5a, Somon dd9a86, Fuşya e0217f, Gül kurusu b97a8a', 'Cildinizin geneline bakın. Hangisinde daha canlı ve eşit görünüyor?'],
   ['Gri ve bej', 1, 'Bej dcc7a6, Vizon 7d6a5a, Açık gri cfd3d8, Kömür 3f444b', 'Hangisinde yüzünüz solgun değil, dinlenmiş görünüyor?'],
@@ -254,7 +264,7 @@ const wardrobe = () => FAMILIES.map(f => f.items.map(i => ({ c: i.c, v: fit(f, i
 
 /* ================= Durum ================= */
 const S = {
-  name: '', step: 0, reached: 0, hasPhoto: false, hair: true, light: 0, auto: false, boost: true,
+  name: '', step: 0, reached: 0, hasPhoto: false, hair: true, light: 0, auto: false, power: .6,
   measured: null, notes: [], answers: [], season: null, pick: null,
   // Ölçüm ile kişinin seçimleri birleşir. Işığın rengi tam bilinemediği için alt ton ölçümünün ağırlığı düşüktür.
   scores() {
@@ -312,15 +322,26 @@ function lesson() {
   label('Pencere', 480, 115); label('Kamera', 590, 453, 'left'); label('Siz', 480, 885);
   label('Yüzünüz pencereye dönük olsun', 480, 1090);
 }
-// Kumaşın yüze yansıttığı ışık. Her renge aynı kural uygulanır: kumaşın rengi cilde karışır,
-// açık kumaş yüzü aydınlatır, koyu kumaş gölgeyi artırır. Etki çenede en güçlüdür, alına doğru azalır.
+// Kumaşın yüzdeki etkisi sadeleştirilmiş bir modeldir ve üç kurala dayanır. Kurallar her ailede aynı yönde ve güçtedir:
+// sıcak kumaş cildi altınlaştırır, soğuk pembeleştirir; açık kumaş aydınlatır, koyu gölgeler; parlak kumaş canlandırır, yumuşak matlaştırır.
+// Değerler: [sıcak +1 / soğuk -1, açık +1 / koyu -1, parlak +1 / yumuşak -1]
+const TRAITS = Object.fromEntries(FAMILIES.flatMap(f => f.items.map(i => [i.c[1], [i.tone, f.axis === 1 ? i.side : 0, f.axis === 2 ? i.side : 0]])));
+function traits(hex) {
+  if (TRAITS[hex]) return TRAITS[hex];
+  // Mevsim paletleri ve kişinin kendi rengi için aynı değerler rengin kendisinden okunur.
+  const [L, a, b] = toLab(hexLinear(hex));
+  return [Math.tanh((b - .3 * Math.abs(a)) / 12), clamp((L - 55) / 35, -1, 1), clamp((Math.hypot(a, b) - 38) / 30, -1, 1) * .7];
+}
 function lightFace(colors) {
   const g = lit.getContext('2d');
   g.globalCompositeOperation = 'copy'; g.drawImage(person, 0, 0); g.globalCompositeOperation = 'source-over';
-  if (!colors.length) return;
-  const mean = [0, 1, 2].map(c => colors.reduce((n, h) => n + hexLinear(h)[c], 0) / colors.length), l = luminance(mean), k = S.boost ? 1 : .4;
-  const lut = mean.map(v => {
-    const gain = Math.max(.3, 1 + k * (.95 * (v - l) + .5 * (l - .3)));
+  if (!colors.length || !S.power) return;
+  const [tone, depth, clear] = [0, 1, 2].map(c => colors.reduce((n, h) => n + traits(h)[c], 0) / colors.length * S.power);
+  const skin = toLab(S.measured.rgb), chroma = Math.hypot(skin[1], skin[2]) || 1;
+  const goal = fromLab([skin[0] + 10 * depth + 5 * clear, skin[1] - (tone > 0 ? 1 : 4.5) * tone + 9 * clear * skin[1] / chroma, skin[2] + 12 * tone + 9 * clear * skin[2] / chroma]);
+  // Eğri, kişinin kendi ten rengini tam hedefe taşır; siyah ve beyaz yerinde kalır.
+  const lut = goal.map((t, c) => {
+    const x0 = clamp(S.measured.rgb[c], .004, .96), t0 = clamp(t, .003, .97), gain = t0 * (1 - x0) / (x0 * (1 - t0));
     return Float32Array.from({ length: 256 }, (_, i) => { const x = toLinear(i); return toSrgb(x * gain / (1 + x * (gain - 1))); });
   });
   const { x, y, w, h } = glow, src = skinData.data, out = new ImageData(w, h), d = out.data;
@@ -366,6 +387,14 @@ function dress(c, w, h, colors, view = [0, 0, W, H]) {
   if (n === 1) { cloth(t, colors[0], -F * .04, .012); cloth(t, colors[0], 0, 0); }
   else colors.forEach((color, i) => cloth(t, color, F * (.075 * i - .05), .03 * i));
   c.imageSmoothingQuality = 'high'; c.drawImage(temp, ...view, 0, 0, w, h);
+}
+// Aynı yüz, ortadan bölünmüş: solda bir kumaş, sağda diğeri
+function split(c, size, a, b, view) {
+  const mid = Math.round((face.cx - view[0]) / view[2] * size);
+  dress(c, size, size, [b], view);
+  const left = el('canvas', { width: size, height: size }); dress(left.getContext('2d'), size, size, [a], view);
+  c.drawImage(left, 0, 0, mid, size, 0, 0, mid, size);
+  c.fillStyle = '#fff'; c.fillRect(mid - 2, 0, 4, size);
 }
 // Karşılaştırma için kare kadraj: yüzün tamamı ve altında olabildiğince çok kumaş
 function closeUp() {
@@ -517,7 +546,7 @@ function findLight(data) {
   const acc = [0, 0, 0]; let n = 0, seen = 0;
   for (let y = 2; y < MH; y += 4) for (let x = 2; x < MW; x += 4) {
     const i = y * MW + x;
-    if (masks[0][i] < .9 && masks[4][i] < .9) continue;
+    if (masks[0][i] < .8 && masks[4][i] < .8) continue;
     seen++;
     const o = (y * 2 * W + x * 2) * 4, rgb = [data[o], data[o + 1], data[o + 2]];
     if (Math.max(...rgb) > 250) continue;
@@ -546,7 +575,7 @@ function measure() {
   glow = { x: gx, y: gy, w: gw, h: gh, a: new Float32Array(gw * gh) };
   const skinMap = blur(masks[3].map((v, i) => Math.min(1, v + masks[2][i] + .25 * masks[1][i])), MW, MH, 2);
   for (let i = 0, y = 0; y < gh; y++) {
-    const up = clamp((face.chin - gy - y) / face.h, 0, 1), power = 1 - .42 * up;
+    const up = clamp((face.chin - gy - y) / face.h, 0, 1), power = 1 - .25 * up;
     for (let x = 0; x < gw; x++, i++) glow.a[i] = skinMap[((y + gy) >> 1) * MW + ((x + gx) >> 1)] * power;
   }
   skinData = q.getImageData(gx, gy, gw, gh);
@@ -558,10 +587,10 @@ function measure() {
   };
   // Göz, kaş, dudak ve parlama ortadaki parlaklık diliminin dışında kalır.
   const middle = px => { const s = px.slice(px.length * .35 | 0, px.length * .8 | 0); return [0, 1, 2].map(c => toLinear(median(s.map(p => p.rgb[c])))); };
-  const skin = pick(masks[3], .9), rgb = middle(skin), lab = toLab(rgb), hue = degrees(Math.atan2(lab[2], lab[1])), mx = face.cx * MW / W;
+  const skin = pick(masks[3], .7), rgb = middle(skin), lab = toLab(rgb), hue = degrees(Math.atan2(lab[2], lab[1])), mx = face.cx * MW / W;
   const [left, right] = [skin.filter(p => p.x < mx), skin.filter(p => p.x >= mx)].map(s => s.length > 20 ? toLab(middle(s))[0] : lab[0]);
   if (Math.abs(left - right) > 10) notes.push('Işık yüzünüzün iki yanına eşit düşmemiş.');
-  const strands = pick(masks[1], .85), hair = S.hair && strands.length > 60 ? toLab([0, 1, 2].map(c => toLinear(median(strands.map(p => p.rgb[c])))))[0] : null;
+  const strands = pick(masks[1], .7), hair = S.hair && strands.length > 60 ? toLab([0, 1, 2].map(c => toLinear(median(strands.map(p => p.rgb[c])))))[0] : null;
   if (hair == null) notes.push('Saç rengi ölçüme katılmadı.');
   S.measured = { rgb, at: [
     clamp((hue - 54) / 10, -1, 1), // kameralar teni hafif pembeye çektiği için orta nokta 54°
@@ -669,35 +698,43 @@ function stepCompare(i) {
   const f = FAMILIES[i];
   show('vAB', `${f.name} · ${i + 1} / ${FAMILIES.length}`);
   rewind('r' + i); S.answers.length = i;
-  if (i === 0) bot(p(`Şimdi kartelayı açıyorum: ${FAMILIES.length} renk ailesi, her birinde dört kumaş. Kumaşların üstüne sırayla dokunun ve gözünüzü yüzünüzden ayırmayın.`),
-    p('Sevdiğiniz rengi değil, cildinizi en canlı göstereni seçin. Kumaşın yüze yansıttığı ışığı farkı görmeniz için belirginleştirdim; bütün renklerde aynı kural geçerli.'));
+  if (i === 0) bot(p(`Şimdi kartelayı açıyorum: ${FAMILIES.length} renk ailesi, her birinde dört kumaş. Yüzünüz ortadan bölünecek, iki yarısında iki ayrı kumaş olacak. Kumaşlara dokunarak değiştirin.`),
+    p('Sevdiğiniz rengi değil, cildinizi en canlı göstereni seçin. Yüzdeki etki gerçeğin sadeleştirilmiş ve güçlendirilmiş halidir, gücünü çubukla değiştirebilirsiniz.'));
   bot(p(f.hint));
   const items = MIX[i % MIX.length].map(n => f.items[n]), view = closeUp();
-  let cur = 0, grid = false, cache = [];
+  // Bölünmüş görünüm sıcak ve soğuk bir kumaşla başlar.
+  let right = 0, left = items.findIndex(o => o.tone !== items[0].tone), view3 = 'split', cache = {};
   const answer = (item, text) => { me(text); S.answers[i] = item; i + 1 < FAMILIES.length ? stepCompare(i + 1) : go(5); };
+  const choose = n => answer(items[n], items[n].c[0]);
   const look = n => cache[n] ??= frame(900, 900, g => dress(g, 900, 900, [items[n].c[1]], view));
-  const best = btn('', () => answer(items[cur], items[cur].c[0]), true);
-  const swap = btn('', () => { grid = !grid; render(); });
+  const half = () => cache[left + '|' + right] ??= frame(900, 900, g => split(g, 900, items[left].c[1], items[right].c[1], view));
+  const picks = el('div', { className: 'row' }), modes = el('div', { className: 'modes' });
+  modes.setAttribute('role', 'group'); modes.setAttribute('aria-label', 'Görünüm');
   const render = () => {
-    best.textContent = 'En canlısı: ' + items[cur].c[0]; swap.textContent = grid ? 'Tek tek' : 'Yan yana';
-    $('ab').className = 'ab ' + (grid ? 'four' : 'one');
-    if (grid) return $('ab').replaceChildren(...items.map((item, n) => el('button', { type: 'button', onclick: () => { cur = n; grid = false; render(); } }, look(n), el('span', { textContent: item.c[0] }))));
+    const name = n => items[n].c[0];
+    picks.replaceChildren(...(view3 === 'split' ? [btn('Sol: ' + name(left), () => choose(left), true), btn('Sağ: ' + name(right), () => choose(right), true)]
+      : view3 === 'one' ? [btn('En canlısı: ' + name(right), () => choose(right), true)] : []), btn('Fark yok', () => answer(null, 'Fark göremedim')), ...(i ? [btn('← Geri', () => stepCompare(i - 1))] : []));
+    modes.replaceChildren(...[['split', 'İkiye böl'], ['one', 'Tam yüz'], ['four', 'Dördü birden']].map(([key, label]) => {
+      const b = el('button', { type: 'button', textContent: label, onclick: () => { view3 = key; render(); } });
+      b.setAttribute('aria-pressed', view3 === key); return b;
+    }));
+    $('ab').className = 'ab ' + (view3 === 'four' ? 'four' : 'one');
+    if (view3 === 'four') return $('ab').replaceChildren(...items.map((item, n) => el('button', { type: 'button', onclick: () => choose(n) }, look(n), el('span', { textContent: name(n) }))));
     const chips = items.map((item, n) => {
-      const b = el('button', { type: 'button', onclick: () => {
-        cur = n; big.replaceChildren(look(n)); best.textContent = 'En canlısı: ' + item.c[0];
-        chips.forEach((o, m) => o.setAttribute('aria-pressed', m === n));
-      } }, el('i', { style: 'background:' + item.c[1] }), el('span', { textContent: item.c[0] }));
-      b.setAttribute('aria-pressed', n === cur);
+      const on = n === right || (view3 === 'split' && n === left);
+      const b = el('button', { type: 'button', onclick: () => { if (n === right) return; if (n !== left || view3 === 'split') left = right; right = n; if (left === right) left = (n + 1) % 4; render(); } },
+        el('i', { style: 'background:' + item.c[1], textContent: view3 === 'split' && on ? (n === left ? 'Sol' : 'Sağ') : '' }), el('span', { textContent: item.c[0] }));
+      b.setAttribute('aria-pressed', on);
       return b;
     });
-    const big = el('div', {}, look(cur));
-    $('ab').replaceChildren(big, el('div', { className: 'chips' }, ...chips));
+    $('ab').replaceChildren(el('div', {}, view3 === 'split' ? half() : look(right)), el('div', { className: 'chips' }, ...chips));
   };
-  const box = el('input', { type: 'checkbox', checked: S.boost });
-  box.onchange = () => { S.boost = box.checked; cache = []; render(); };
+  const range = el('input', { type: 'range', min: 0, max: 100, step: 5, value: S.power * 100 });
+  range.setAttribute('aria-label', 'Yüzdeki etkinin gücü');
+  range.oninput = () => { S.power = range.value / 100; cache = {}; render(); };
   render();
-  dock(el('div', { style: 'display:grid;gap:10px' }, el('p', { className: 'ask', textContent: (i ? '' : 'Kumaşlara sırayla dokunun, gözünüzü yüzünüzden ayırmayın. ') + f.hint }), row(best, swap, btn('Fark yok', () => answer(null, 'Fark göremedim')), ...(i ? [btn('← Geri', () => stepCompare(i - 1))] : [])),
-    el('label', { className: 'check' }, box, 'Yüzdeki etkiyi belirginleştir')));
+  dock(el('div', { style: 'display:grid;gap:10px' }, el('p', { className: 'ask', textContent: (i ? '' : 'Bir kumaşa dokunun, yüzünüzün sağ yarısına gelsin. ') + f.hint }), picks, modes,
+    el('label', { className: 'power' }, 'Etki', range)));
 }
 function stepReport() {
   const order = rank(S.scores()), best = order[0], near = order[1];
@@ -709,7 +746,7 @@ function stepReport() {
   const card = bot();
   const render = () => {
     const s = SEASONS[S.season];
-    card.replaceChildren(el('h2', { textContent: s.name }), el('p', { className: 'sub', textContent: keywords(s).join(' · ') }), p(`${tempWord()} ${s.text}`));
+    card.replaceChildren(el('h2', { textContent: s.name }), el('p', { className: 'sub', textContent: keywords(s).join(' · ') }), p(`${tempWord()} ${s.text}`), p(clarity()));
     swatches?.remove();
     const mini = c => {
       const b = el('button', { type: 'button', className: 'mini' }, el('i', { style: 'background:' + c[1] }), c[0]);
@@ -734,6 +771,14 @@ function stepReport() {
   dock(row(btn('↓ PDF indir', downloadPdf, true), own, other, btn('Seçimleri yenile', () => go(4))));
 }
 const keywords = s => [s.at[0] > 0 ? 'Sıcak' : 'Serin', s.at[1] > .5 ? 'Açık' : s.at[1] < -.5 ? 'Koyu' : 'Orta derinlik', s.at[2] > .4 ? 'Parlak' : s.at[2] < -.4 ? 'Yumuşak' : 'Dengeli'];
+// Seçimlerin ne kadar tutarlı olduğunu açıkça söyler.
+function clarity() {
+  const votes = S.answers.filter(Boolean), warm = votes.filter(v => v.tone > 0).length, cool = votes.length - warm;
+  if (!votes.length) return 'Turlarda bir fark seçmediniz; sonuç yalnızca fotoğraf ölçümüne dayanıyor.';
+  const top = Math.max(warm, cool), word = warm === cool ? '' : warm > cool ? 'sıcak' : 'soğuk';
+  if (!word) return `Seçimleriniz eşit: ${warm} sıcak, ${cool} soğuk ton. İki gruptan da renk giyebilirsiniz.`;
+  return `${votes.length} seçiminizin ${top} tanesi ${word} tonlardan. ` + (top / votes.length >= .75 ? 'Bu net bir sonuç.' : 'Sonuç kesin değil, nötre yakınsınız.');
+}
 function tempWord() {
   const t = S.scores()[0];
   return t > .25 ? 'Alt tonunuz sıcak görünüyor.' : t < -.25 ? 'Alt tonunuz soğuk görünüyor.' : 'Alt tonunuz nötre yakın görünüyor.';
@@ -908,14 +953,18 @@ function pageTwo(s) {
 function pageTry() {
   const [c, g] = page('Günlük renkler üzerinizde', 3);
   write(g, 'Günlük renkler üzerinizde', M, 185, `500 58px ${SERIF}`);
-  wrap(g, 'On renk ailesinin her birinden size en uygun ton seçildi. En uyumlu altısı:', M, 235, 1060, 36, `26px ${SERIF}`, '#4a4842');
-  const w = 333, h = 416, view = [0, 0, W, H];
-  wardrobe().slice(0, 6).forEach(({ c: [name, hex] }, i) => {
-    const x = M + (i % 3) * (w + 30), y = 285 + Math.floor(i / 3) * (h + 92), t = layer();
-    dress(t.getContext('2d'), W, H, [hex], view);
-    g.save(); g.beginPath(); g.roundRect(x, y, w, h, 14); g.clip(); g.imageSmoothingQuality = 'high'; g.drawImage(t, x, y, w, h); g.restore();
-    g.beginPath(); g.roundRect(x, y, w, h, 14); g.strokeStyle = '#dedbd0'; g.lineWidth = 1.5; g.stroke();
-    write(g, name, x, y + h + 36, `600 24px ${SANS}`); write(g, hex.toUpperCase(), x + w, y + h + 36, `20px ${SANS}`, '#63615a', 'right');
+  const w = 333, h = 416, all = FAMILIES.flatMap(f => f.items.map(i => ({ c: i.c, v: fit(f, i), f })));
+  const worst = FAMILIES.map(f => all.filter(o => o.f === f).sort((a, b) => a.v - b.v)[0]).sort((a, b) => a.v - b.v).slice(0, 3);
+  [['Yüzünüze yakın kullanın', wardrobe().slice(0, 3)], ['Yüzünüzden uzak tutun', worst]].forEach(([title, row], r) => {
+    const y0 = 250 + r * 545;
+    write(g, title, M, y0, `600 28px ${SANS}`, r ? '#4a4842' : '#98431f');
+    row.forEach(({ c: [name, hex] }, i) => {
+      const x = M + i * (w + 30), y = y0 + 24, t = layer();
+      dress(t.getContext('2d'), W, H, [hex]);
+      g.save(); g.beginPath(); g.roundRect(x, y, w, h, 14); g.clip(); g.imageSmoothingQuality = 'high'; g.drawImage(t, x, y, w, h); g.restore();
+      g.beginPath(); g.roundRect(x, y, w, h, 14); g.strokeStyle = '#dedbd0'; g.lineWidth = 1.5; g.stroke();
+      write(g, name, x, y + h + 36, `600 24px ${SANS}`); write(g, hex.toUpperCase(), x + w, y + h + 36, `20px ${SANS}`, '#63615a', 'right');
+    });
   });
   write(g, 'Saç renginiz için fikirler', M, 1370, `500 38px ${SERIF}`);
   SEASONS[S.season].hair.forEach(([name, hex], i) => { const x = M + i * (w + 30); box(g, x, 1405, w, 110, 12, hex); write(g, name, x, 1550, `600 24px ${SANS}`); write(g, hex.toUpperCase(), x + w, 1550, `20px ${SANS}`, '#63615a', 'right'); });
@@ -962,7 +1011,7 @@ function pageGuide(s) {
   y += 4 * 128 + 44;
   write(g, 'Bu sonuç nasıl bulundu?', M, y, `500 38px ${SERIF}`);
   const voted = S.answers.filter(Boolean).length;
-  wrap(g, `Cilt${S.measured.at[2] == null ? '' : ' ve saç'} renginiz fotoğraftan ölçüldü, ${FAMILIES.length} renk ailesinin ${voted} tanesindeki seçiminizle birleştirildi. ${S.notes.map(n => n + ' ').join('')}${S.boost ? 'Kumaşın yüze yansıttığı ışık, fark görülsün diye her renkte aynı kuralla güçlendirildi. ' : ''}Beyaz örtü fotoğraftaki ışığı tam düzeltmez. Işık, makyaj ve ekran ayarları sonucu değiştirebilir. Kesin sonuç için gerçek kumaşlarla çalışan bir uzmana danışabilirsiniz.`, M, y + 46, 1060, 36, `25px ${SERIF}`, '#4a4842');
+  wrap(g, `Cilt${S.measured.at[2] == null ? '' : ' ve saç'} renginiz fotoğraftan ölçüldü, ${FAMILIES.length} renk ailesinin ${voted} tanesindeki seçiminizle birleştirildi. ${S.notes.map(n => n + ' ').join('')}${clarity()} Kumaşın yüzdeki etkisi sadeleştirilmiş bir modeldir ve fark görülsün diye güçlendirildi. Beyaz örtü fotoğraftaki ışığı tam düzeltmez. Işık, makyaj ve ekran ayarları sonucu değiştirebilir. Kesin sonuç için gerçek kumaşlarla çalışan bir uzmana danışabilirsiniz.`, M, y + 46, 1060, 36, `25px ${SERIF}`, '#4a4842');
   return c;
 }
 function renderReport() {
